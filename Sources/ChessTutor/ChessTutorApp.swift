@@ -7,10 +7,16 @@ import AppKit
 
 @main
 struct ChessTutorApp: App {
-    @StateObject private var game = GameModel()
+    @StateObject private var game: GameModel
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
+
+    init() {
+        // The Chicago font must be registered before any view asks for it.
+        Retro.registerFonts()
+        _game = StateObject(wrappedValue: GameModel())
+    }
 
     var body: some Scene {
         WindowGroup("Chess Tutor") {
@@ -55,8 +61,12 @@ struct GameCommands: Commands {
             Button("Show Hint") { game.requestHint() }
                 .keyboardShortcut("h", modifiers: [.command, .option])
                 .disabled(!game.canHint)
-            Button("Chess Rules\u{2026}") { game.showRules = true }
+            Button("Glossary\u{2026}") { game.openGlossary() }
+                .keyboardShortcut("g", modifiers: [.command, .option])
+            Button("Chess Rules\u{2026}") { game.openRules() }
                 .keyboardShortcut("r", modifiers: [.command, .option])
+            Button("Opening Lessons\u{2026}") { game.openOpenings() }
+                .keyboardShortcut("l", modifiers: [.command, .option])
         }
         CommandMenu("Level") {
             Button("Easier") { game.easier() }

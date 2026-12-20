@@ -18,7 +18,8 @@ let package = Package(
         // The SwiftUI app with the early-90s Mac look.
         .executableTarget(
             name: "ChessTutor",
-            dependencies: ["ChessCore"]
+            dependencies: ["ChessCore"],
+            resources: [.copy("Resources/ChicagoFLF.ttf")]
         ),
         .testTarget(
             name: "ChessCoreTests",

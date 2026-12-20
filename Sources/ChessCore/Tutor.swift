@@ -3,7 +3,7 @@ import Foundation
 /// One message shown in the tutor's dialog box.
 public struct TutorNote: Identifiable, Sendable, Hashable {
     public enum Tone: Sendable, Hashable { case info, good, caution, bad }
-    public enum Kind: Sendable, Hashable { case welcome, hint, feedback, computer, piece, gameOver }
+    public enum Kind: Sendable, Hashable { case welcome, hint, feedback, computer, piece, gameOver, opening }
 
     public let id = UUID()
     public var kind: Kind
@@ -83,8 +83,8 @@ public enum Tutor {
     public static func plainMove(_ m: Move, in pos: Position) -> String {
         guard let p = pos[m.from] else { return m.uci }
         if pos.isCastle(m) { return m.to > m.from ? "Castle kingside" : "Castle queenside" }
-        let arrow = pos.isCapture(m) ? " \u{00D7} " : " \u{2192} "
-        var s = p.kind.capitalizedName + " " + Square.name(m.from) + arrow + Square.name(m.to)
+        let verb = pos.isCapture(m) ? " takes " : " to "
+        var s = p.kind.capitalizedName + " " + Square.name(m.from) + verb + Square.name(m.to)
         if pos.isEnPassant(m) { s += " (en passant)" }
         if let promo = m.promotion { s += ", promoting to a \(promo.name)" }
         return s
@@ -192,7 +192,7 @@ public enum Tutor {
         if pos.isHanging(m.from) && !after.isHanging(m.to) && !(pos.inCheck && piece.kind == .king) {
             let attacker = pos.leastValuableAttacker(of: m.from, by: them).flatMap { pos[$0] }
             let by = attacker.map { " by the \($0.kind.name)" } ?? ""
-            out.append("Rescues \(own) \(piece.kind.name), which was under attack\(by) and not safely protected. Always check which of your pieces are attacked before moving!")
+            out.append("Rescues \(own) \(piece.kind.name), which was under attack\(by) and not safely protected. Before every move, look at which of your pieces are attacked!")
         }
 
         // Defending other pieces.
@@ -372,6 +372,44 @@ public enum Tutor {
         )
     }
 
+    /// A hint that follows opening theory: the book move, why it's played, and which opening it belongs to.
+    public static func openingHint(for m: Move, in pos: Position, analysis: Analysis?, why: String,
+                                   openingName: String?, practicing: Bool) -> TutorNote {
+        let player = pos.sideToMove
+        var list = [why]
+        for r in Tutor.reasons(for: m, in: pos, speaker: .you).prefix(2) where !r.hasPrefix("Note:") {
+            list.append(r)
+        }
+        var footer = openingName.map { "Opening: \($0)." } ?? ""
+        if let a = analysis {
+            footer += (footer.isEmpty ? "" : " ") + evaluationText(score: a.score, pos: pos, player: player)
+        }
+        return TutorNote(
+            kind: .hint, tone: .info, title: practicing ? "Opening Lesson" : "Hint \u{00B7} Book Move",
+            headline: "Play \(plainMove(m, in: pos))  (\(pos.san(m)))",
+            rule: fullRule(for: m, in: pos),
+            reasons: list,
+            footer: footer.isEmpty ? nil : footer
+        )
+    }
+
+    /// Introduces an opening the moment the game reaches it.
+    public static func openingIntro(_ opening: Opening, playerColor: PieceColor) -> TutorNote {
+        var reasons: [String] = []
+        if !opening.summary.isEmpty { reasons.append(opening.summary) }
+        reasons += opening.keyIdeas
+        if reasons.isEmpty {
+            reasons.append("Named openings are just well-tested sequences of good moves. Learn the ideas behind them, not only the moves.")
+        }
+        let theirs = opening.side != playerColor && opening.name.contains("Defense")
+        return TutorNote(
+            kind: .opening, tone: .info, title: "Opening",
+            headline: theirs ? "The computer chose the \(opening.name)." : "This is the \(opening.name).",
+            reasons: reasons,
+            footer: "Main line: " + opening.lineText
+        )
+    }
+
     public static func feedback(for m: Move, in pos: Position, analysis: Analysis?) -> TutorNote {
         let san = pos.san(m)
         let after = pos.making(m)
@@ -474,6 +512,8 @@ public enum Tutor {
                          headline: "Your \(p.kind.name) on \(Square.name(sq))", rule: rule,
                          reasons: reasons, warnings: warnings)
     }
+
+    public static func lowercasedFirst(_ s: String) -> String { lowerFirst(s) }
 
     static func lowerFirst(_ s: String) -> String {
         guard let f = s.first else { return s }

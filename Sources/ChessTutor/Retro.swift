@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import ChessCore
+import CoreText
 #if canImport(AppKit)
 import AppKit
 #elseif canImport(UIKit)
@@ -9,11 +10,22 @@ import UIKit
 
 // MARK: - Fonts
 
-/// Early-90s Macintosh look: 1-bit black & white, dithered grays, Chicago/Geneva/Monaco type.
+/// System 7 look: 1-bit black and white, dithered grays, and Chicago everywhere.
 enum Retro {
     static let ink = Color.black
     static let paper = Color.white
     static let dimInk = Color(white: 0.55)
+
+    /// Registers the bundled ChicagoFLF (a public-domain Chicago clone). Call once at launch.
+    static func registerFonts() {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
+        let bundle = Bundle.main
+        #endif
+        guard let url = bundle.url(forResource: "ChicagoFLF", withExtension: "ttf") else { return }
+        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }
 
     private static func firstAvailableFont(_ names: [String]) -> String? {
         for name in names {
@@ -26,24 +38,21 @@ enum Retro {
         return nil
     }
 
-    /// Drop a Chicago-style TTF (e.g. the free "ChicagoFLF") into the app to get the full effect;
-    /// otherwise Geneva (which ships with macOS) or the system font is used.
-    static let titleFontName = firstAvailableFont(["ChicagoFLF", "Chicago", "Charcoal", "Geneva"])
-    static let bodyFontName = firstAvailableFont(["Geneva", "Verdana"])
-    static let monoFontName = firstAvailableFont(["Monaco", "Menlo", "Courier"])
+    static let chicagoName = firstAvailableFont(["ChicagoFLF", "Chicago", "Charcoal", "Geneva"])
+    static let monoName = firstAvailableFont(["Monaco", "Menlo", "Courier"])
 
-    static func title(_ size: CGFloat = 12) -> Font {
-        guard let name = titleFontName else { return .system(size: size, weight: .bold) }
+    /// Chicago: menus, titles, buttons, dialogs and the tutor's text, just like System 7.
+    static func chicago(_ size: CGFloat = 12) -> Font {
+        guard let name = chicagoName else { return .system(size: size, weight: .bold) }
         let font = Font.custom(name, size: size)
         return name == "Geneva" ? font.bold() : font
     }
 
-    static func body(_ size: CGFloat = 12) -> Font {
-        bodyFontName.map { .custom($0, size: size) } ?? .system(size: size)
-    }
+    static func title(_ size: CGFloat = 12) -> Font { chicago(size) }
+    static func body(_ size: CGFloat = 12) -> Font { chicago(size) }
 
-    static func mono(_ size: CGFloat = 11) -> Font {
-        monoFontName.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
+    static func mono(_ size: CGFloat = 10) -> Font {
+        monoName.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
     }
 }
 
@@ -65,8 +74,7 @@ enum DitherPattern: Hashable {
 enum PatternCache {
     private static var cache: [String: CGImage] = [:]
 
-    /// A tile where every pattern "pixel" is exactly one point (like a 72 dpi screen),
-    /// drawn with crisp device pixels at the given scale.
+    /// A tile in which each pattern pixel is one point (a 72 dpi screen), drawn with crisp device pixels.
     static func image(_ pattern: DitherPattern, scale: Int) -> CGImage? {
         let key = "\(pattern)-\(scale)"
         if let img = cache[key] { return img }
@@ -107,8 +115,9 @@ struct PatternFill: View {
     }
 }
 
-// MARK: - Pixel icons
+// MARK: - Pixel art
 
+/// Draws ASCII pixel art: '#' black, '.' white, anything else transparent.
 struct PixelIcon: View {
     let rows: [String]
     var pixel: CGFloat = 2
@@ -133,6 +142,7 @@ struct PixelIcon: View {
 }
 
 enum Icons {
+    /// The tutor: a knight's head.
     static let knight = [
         "      ##        ",
         "     #..##      ",
@@ -149,6 +159,26 @@ enum Icons {
         "  ###########   ",
         " #...........#  ",
         " #############  ",
+        "                ",
+    ]
+
+    /// System 7 "Note" alert icon: a face with a speech balloon.
+    static let note = [
+        "        #####   ",
+        "       #.....#  ",
+        "      #.#.#.#.# ",
+        "      #.......# ",
+        "  ####.#.....#  ",
+        " #....##.####   ",
+        "#.#..#.#.#      ",
+        "#......##       ",
+        "#.#..#.#        ",
+        "#..##..#        ",
+        " #....#         ",
+        "  ####          ",
+        "  #..#          ",
+        " #....#         ",
+        " ######         ",
         "                ",
     ]
 
@@ -209,16 +239,53 @@ enum Icons {
         "                ",
     ]
 
+    /// An open book, for opening lessons.
+    static let book = [
+        "                ",
+        " #####    ##### ",
+        "#.....#  #.....#",
+        "#.###..##..###.#",
+        "#......##......#",
+        "#.###..##..###.#",
+        "#......##......#",
+        "#.###..##..###.#",
+        "#......##......#",
+        "#.###..##..###.#",
+        "#......##......#",
+        "#######..#######",
+        "       ##       ",
+        "                ",
+        "                ",
+        "                ",
+    ]
+
+    /// Menu bar "app" icon: a pawn.
     static let pawn = [
-        "     ###    ",
-        "    #...#   ",
-        "    #...#   ",
-        "     #.#    ",
-        "    #...#   ",
-        "     #.#    ",
-        "    #...#   ",
-        "   #.....#  ",
-        "  #########  ",
+        "    ###     ",
+        "   #...#    ",
+        "   #...#    ",
+        "    #.#     ",
+        "   #...#    ",
+        "    #.#     ",
+        "   #...#    ",
+        "  #.....#   ",
+        " #########  ",
+    ]
+
+    /// System 7 Balloon Help menu icon.
+    static let balloon = [
+        "   #######   ",
+        "  #.......#  ",
+        " #...###...# ",
+        " #..#...#..# ",
+        " #......#..# ",
+        " #.....#...# ",
+        " #....#....# ",
+        "  #.......#  ",
+        "   ###.###   ",
+        "     #.#     ",
+        "     ##      ",
+        "     #       ",
     ]
 
     static let watch = [
@@ -234,9 +301,35 @@ enum Icons {
         "   ######   ",
     ]
 
-    static func forTone(_ tone: TutorNote.Tone) -> [String] {
+    static let arrowUp = [
+        "     #     ",
+        "    #.#    ",
+        "   #...#   ",
+        "  #.....#  ",
+        " #.......# ",
+        "####...####",
+        "   #...#   ",
+        "   #...#   ",
+        "   #####   ",
+    ]
+    static let arrowDown = Array(arrowUp.reversed())
+
+    static let growBox = [
+        "#######    ",
+        "#.....#    ",
+        "#.....#####",
+        "#.....#...#",
+        "#.....#...#",
+        "#######...#",
+        "   #......#",
+        "   #......#",
+        "   ########",
+    ]
+
+    static func forTone(_ tone: TutorNote.Tone, kind: TutorNote.Kind) -> [String] {
+        if kind == .opening { return book }
         switch tone {
-        case .info: return knight
+        case .info: return kind == .hint ? note : knight
         case .good: return good
         case .caution: return caution
         case .bad: return stop
@@ -244,67 +337,9 @@ enum Icons {
     }
 }
 
-// MARK: - Windows
-
-struct RetroTitleBar: View {
-    let title: String
-    var onClose: (() -> Void)? = nil
-
-    var body: some View {
-        ZStack {
-            VStack(spacing: 1) {
-                ForEach(0..<6, id: \.self) { _ in
-                    Rectangle().fill(Retro.ink).frame(height: 1)
-                }
-            }
-            .padding(.horizontal, 2)
-            HStack {
-                if let onClose {
-                    Button(action: onClose) {
-                        Rectangle()
-                            .fill(Retro.paper)
-                            .frame(width: 11, height: 11)
-                            .overlay(Rectangle().strokeBorder(Retro.ink, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 2)
-                    .background(Retro.paper)
-                }
-                Spacer()
-            }
-            .padding(.leading, 8)
-            Text(title)
-                .font(Retro.title(12))
-                .foregroundColor(Retro.ink)
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .background(Retro.paper)
-        }
-        .frame(height: 19)
-        .background(Retro.paper)
-    }
-}
-
-/// A System 7-style document window: pinstriped title bar, 1-pixel frame, hard drop shadow.
-struct RetroWindow<Content: View>: View {
-    let title: String
-    var onClose: (() -> Void)? = nil
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(spacing: 0) {
-            RetroTitleBar(title: title, onClose: onClose)
-            Rectangle().fill(Retro.ink).frame(height: 1)
-            content()
-        }
-        .background(Retro.paper)
-        .overlay(Rectangle().strokeBorder(Retro.ink, lineWidth: 1))
-        .background(Rectangle().fill(Retro.ink).offset(x: 2, y: 2))
-    }
-}
-
 // MARK: - Controls
 
+/// System 7 push button: rounded rectangle, inverted while pressed; the default button gets a thick ring.
 struct RetroButtonStyle: ButtonStyle {
     var isDefault = false
 
@@ -322,18 +357,17 @@ private struct RetroButtonBody<Label: View>: View {
     var body: some View {
         let inverted = isPressed && isEnabled
         label
-            .font(Retro.title(12))
+            .font(Retro.chicago(12))
             .foregroundColor(inverted ? Retro.paper : (isEnabled ? Retro.ink : Retro.dimInk))
             .lineLimit(1)
             .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .frame(minWidth: 58)
-            .background(RoundedRectangle(cornerRadius: 6).fill(inverted ? Retro.ink : Retro.paper))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isEnabled ? Retro.ink : Retro.dimInk, lineWidth: 1))
+            .frame(minWidth: 58, minHeight: 20)
+            .background(RoundedRectangle(cornerRadius: 8).fill(inverted ? Retro.ink : Retro.paper))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isEnabled ? Retro.ink : Retro.dimInk, lineWidth: 1))
             .padding(isDefault ? 4 : 0)
             .overlay {
                 if isDefault {
-                    RoundedRectangle(cornerRadius: 9).strokeBorder(isEnabled ? Retro.ink : Retro.dimInk, lineWidth: 3)
+                    RoundedRectangle(cornerRadius: 11).strokeBorder(isEnabled ? Retro.ink : Retro.dimInk, lineWidth: 3)
                 }
             }
             .contentShape(Rectangle())
@@ -352,14 +386,14 @@ struct RetroCheckbox: View {
                     Rectangle().strokeBorder(Retro.ink, lineWidth: 1)
                     if isOn {
                         Path { p in
-                            p.move(to: CGPoint(x: 2, y: 2)); p.addLine(to: CGPoint(x: 10, y: 10))
-                            p.move(to: CGPoint(x: 10, y: 2)); p.addLine(to: CGPoint(x: 2, y: 10))
+                            p.move(to: CGPoint(x: 1.5, y: 1.5)); p.addLine(to: CGPoint(x: 10.5, y: 10.5))
+                            p.move(to: CGPoint(x: 10.5, y: 1.5)); p.addLine(to: CGPoint(x: 1.5, y: 10.5))
                         }
                         .stroke(Retro.ink, lineWidth: 1)
                     }
                 }
                 .frame(width: 12, height: 12)
-                Text(label).font(Retro.body(12)).foregroundColor(Retro.ink)
+                Text(label).font(Retro.chicago(12)).foregroundColor(Retro.ink)
             }
             .contentShape(Rectangle())
         }
@@ -367,7 +401,57 @@ struct RetroCheckbox: View {
     }
 }
 
-// MARK: - Modal alerts
+/// System 7 group box / divider: a dotted gray rule.
+struct DottedDivider: View {
+    var body: some View {
+        GeometryReader { geo in
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 0.5))
+                p.addLine(to: CGPoint(x: geo.size.width, y: 0.5))
+            }
+            .stroke(Retro.ink, style: StrokeStyle(lineWidth: 1, dash: [1, 1]))
+        }
+        .frame(height: 1)
+    }
+}
+
+// MARK: - Glossary-linked text
+
+/// Tutor text in which chess terms are dotted-underlined links to the Glossary window.
+struct GlossaryText: View {
+    let text: String
+    var font: Font = Retro.chicago(12)
+    @EnvironmentObject private var game: GameModel
+
+    var body: some View {
+        Text(attributed)
+            .font(font)
+            .foregroundColor(Retro.ink)
+            .tint(Retro.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "glossary", let id = url.host else { return .systemAction }
+                game.openGlossary(termID: id)
+                return .handled
+            })
+    }
+
+    private var attributed: AttributedString {
+        var result = AttributedString()
+        for segment in Glossary.segments(in: text) {
+            var part = AttributedString(segment.text)
+            if let id = segment.termID, let url = URL(string: "glossary://\(id)") {
+                part.link = url
+                part.swiftUI.underlineStyle = Text.LineStyle(pattern: .dot, color: Retro.ink)
+                part.swiftUI.foregroundColor = Retro.ink
+            }
+            result += part
+        }
+        return result
+    }
+}
+
+// MARK: - Modal dialogs
 
 struct RetroAlertButton: Identifiable {
     let id = UUID()
@@ -378,25 +462,26 @@ struct RetroAlertButton: Identifiable {
 
 struct RetroAlertModel: Identifiable {
     let id = UUID()
-    var icon: [String] = Icons.knight
+    var icon: [String] = Icons.note
     var title: String
     var message: String
     var buttons: [RetroAlertButton]
 }
 
-/// The classic double-bordered modal dialog. Nothing behind it can be clicked while it's up.
+/// The System 7 modal dialog frame: thin outer line, white gap, thick inner border.
+/// Nothing behind it can be clicked while it is up.
 struct RetroDialogFrame<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ZStack {
-            Color.white.opacity(0.001).ignoresSafeArea() // swallow clicks behind the modal
+            Color.white.opacity(0.001).ignoresSafeArea()
             content()
                 .padding(20)
                 .background(Retro.paper)
                 .overlay(Rectangle().strokeBorder(Retro.ink, lineWidth: 3).padding(3))
                 .overlay(Rectangle().strokeBorder(Retro.ink, lineWidth: 1))
-                .background(Rectangle().fill(Retro.ink).offset(x: 2, y: 2))
+                .background(Rectangle().fill(Retro.ink).offset(x: 1, y: 1))
                 .padding(20)
         }
     }
@@ -412,9 +497,9 @@ struct RetroAlertView: View {
                 HStack(alignment: .top, spacing: 16) {
                     PixelIcon(rows: model.icon, pixel: 2)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(model.title).font(Retro.title(13))
+                        Text(model.title).font(Retro.chicago(12))
                         Text(model.message)
-                            .font(Retro.body(12))
+                            .font(Retro.chicago(12))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -436,7 +521,7 @@ struct RetroAlertView: View {
     }
 }
 
-/// "Marching ants" selection outline, as seen in every early paint program.
+/// "Marching ants" outline.
 struct MarchingAnts: View {
     var lineWidth: CGFloat = 2
 

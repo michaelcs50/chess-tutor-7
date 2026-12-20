@@ -2,7 +2,7 @@
 import SwiftUI
 import ChessCore
 
-/// The 1-bit chessboard: white squares and dithered "gray" squares, like a 1991 monochrome screen.
+/// The 1-bit chessboard: white squares and dithered gray squares, with pixel-art pieces.
 struct BoardView: View {
     @EnvironmentObject private var game: GameModel
 
@@ -16,7 +16,7 @@ struct BoardView: View {
                     VStack(spacing: 0) {
                         ForEach(0..<8, id: \.self) { row in
                             Text("\(Square.rank(square(row: row, col: 0)) + 1)")
-                                .font(Retro.body(10))
+                                .font(Retro.chicago(10))
                                 .frame(width: labelSize, height: sq)
                         }
                     }
@@ -35,7 +35,7 @@ struct BoardView: View {
                     Color.clear.frame(width: labelSize, height: labelSize)
                     ForEach(0..<8, id: \.self) { col in
                         Text(Square.fileLetter(square(row: 7, col: col)))
-                            .font(Retro.body(10))
+                            .font(Retro.chicago(10))
                             .frame(width: sq, height: labelSize)
                     }
                 }
@@ -83,7 +83,7 @@ struct SquareView: View {
             }
 
             if let piece {
-                PieceGlyph(piece: piece, size: size)
+                PixelPiece(piece: piece, size: size)
             }
 
             if let target {
@@ -94,7 +94,7 @@ struct SquareView: View {
                     Circle()
                         .fill(Retro.ink)
                         .overlay(Circle().strokeBorder(Retro.paper, lineWidth: 1.5))
-                        .frame(width: size * 0.28, height: size * 0.28)
+                        .frame(width: size * 0.26, height: size * 0.26)
                 }
             }
 
@@ -114,35 +114,7 @@ struct SquareView: View {
     }
 }
 
-/// Unicode chess glyphs drawn 1-bit style: white pieces are white-filled outlines,
-/// and every piece gets a white halo so it reads on dithered squares.
-struct PieceGlyph: View {
-    let piece: Piece
-    let size: CGFloat
-
-    private static let halo: [(CGFloat, CGFloat)] = [(-1, 0), (1, 0), (0, -1), (0, 1)]
-
-    var body: some View {
-        let font = Font.system(size: size * 0.78)
-        ZStack {
-            ForEach(0..<PieceGlyph.halo.count, id: \.self) { i in
-                Text(piece.solidGlyph)
-                    .foregroundColor(Retro.paper)
-                    .offset(x: PieceGlyph.halo[i].0, y: PieceGlyph.halo[i].1)
-            }
-            if piece.color == .white {
-                Text(piece.solidGlyph).foregroundColor(Retro.paper)
-                Text(piece.outlineGlyph).foregroundColor(Retro.ink)
-            } else {
-                Text(piece.solidGlyph).foregroundColor(Retro.ink)
-            }
-        }
-        .font(font)
-        .allowsHitTesting(false)
-    }
-}
-
-/// Strip under the board: whose turn it is, and the material each side has won.
+/// Strip under the board: whose turn it is, the opening's name, and the material each side has won.
 struct BoardStatusBar: View {
     @EnvironmentObject private var game: GameModel
 
@@ -152,9 +124,19 @@ struct BoardStatusBar: View {
                 if game.isThinking {
                     PixelIcon(rows: Icons.watch, pixel: 1)
                 }
-                Text(game.statusText).font(Retro.title(12))
+                Text(game.statusText).font(Retro.chicago(12))
                 Spacer()
-                Text("Level \(game.level): \(game.levelName)").font(Retro.body(11))
+                Text("Level \(game.level): \(game.levelName)").font(Retro.chicago(10))
+            }
+            HStack(spacing: 6) {
+                PixelIcon(rows: Icons.book, pixel: 1)
+                Text(game.openingName.map { "Opening: \($0)" } ?? "Opening: \u{2014}")
+                    .font(Retro.chicago(10))
+                    .lineLimit(1)
+                if game.practice != nil {
+                    Text("(lesson)").font(Retro.chicago(10)).foregroundColor(Retro.dimInk)
+                }
+                Spacer(minLength: 0)
             }
             HStack(spacing: 10) {
                 capturedRow(label: "You took:", pieces: game.captured(by: game.playerColor))
@@ -167,12 +149,16 @@ struct BoardStatusBar: View {
     }
 
     private func capturedRow(label: String, pieces: [Piece]) -> some View {
-        HStack(spacing: 2) {
-            Text(label).font(Retro.body(10))
-            Text(pieces.isEmpty ? "\u{2014}" : pieces.map(\.solidGlyph).joined())
-                .font(.system(size: 13))
-                .lineLimit(1)
+        HStack(spacing: 0) {
+            Text(label).font(Retro.chicago(10)).padding(.trailing, 3)
+            if pieces.isEmpty {
+                Text("\u{2014}").font(Retro.chicago(10))
+            }
+            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                PixelPiece(piece: piece, size: 16)
+            }
         }
+        .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -138,3 +138,64 @@ final class ChessCoreTests: XCTestCase {
         }
     }
 }
+
+final class OpeningAndGlossaryTests: XCTestCase {
+    func testEveryBookLineIsLegalAndExplained() {
+        for o in OpeningBook.openings {
+            var pos = Position.standard
+            for (i, san) in o.moves.enumerated() {
+                guard let m = pos.move(fromText: san) else {
+                    return XCTFail("\(o.name): illegal move \(san) at ply \(i + 1)")
+                }
+                if o.isLesson {
+                    XCTAssertNotNil(OpeningBook.why(after: Array(o.moves.prefix(i)), next: san), "\(o.name): no note for \(san) at ply \(i + 1)")
+                }
+                pos = pos.making(m)
+            }
+            if o.isLesson {
+                XCTAssertFalse(o.summary.isEmpty)
+                XCTAssertFalse(o.keyIdeas.isEmpty)
+            }
+        }
+    }
+
+    func testOpeningNames() {
+        XCTAssertEqual(OpeningBook.name(for: ["e4"])?.name, "King's Pawn Opening")
+        XCTAssertEqual(OpeningBook.name(for: ["e4", "e5", "Nf3", "Nc6", "Bc4"])?.name, "Italian Game")
+        XCTAssertEqual(OpeningBook.name(for: ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3"])?.name, "Italian Game: Giuoco Piano")
+        XCTAssertEqual(OpeningBook.name(for: ["e4", "c5", "Nf3"])?.name, "Sicilian Defense")
+        XCTAssertEqual(OpeningBook.newlyNamed(["d4", "d5", "c4"])?.name, "Queen's Gambit")
+        XCTAssertNil(OpeningBook.newlyNamed(["d4", "d5", "c4", "e6", "Nc3"]))
+        XCTAssertEqual(OpeningBook.continuations(after: ["e4", "e5", "Nf3", "Nc6"]).sorted(), ["Bb5", "Bc4", "Nc3", "d4"])
+        XCTAssertEqual(OpeningBook.formatLine(["e4", "e5", "Nf3"]), "1.e4 e5 2.Nf3")
+        XCTAssertEqual(OpeningBook.lessons.count, 16)
+    }
+
+    func testOpeningHintNote() {
+        let pos = Position.standard
+        let m = pos.move(fromText: "e4")!
+        let note = Tutor.openingHint(for: m, in: pos, analysis: nil, why: OpeningBook.why(after: [], next: "e4")!,
+                                     openingName: "King's Pawn Opening", practicing: true)
+        XCTAssertEqual(note.headline, "Play Pawn e2 to e4  (e4)")
+        XCTAssertTrue(note.reasons[0].contains("center"))
+    }
+
+    func testGlossarySegments() {
+        let segs = Glossary.segments(in: "Creates a fork: it pins the knight. Another fork here.")
+        let linked = segs.compactMap(\.termID)
+        XCTAssertEqual(linked, ["fork", "pin"])
+        XCTAssertEqual(segs.map(\.text).joined(), "Creates a fork: it pins the knight. Another fork here.")
+        // Longer terms win, and "check" doesn't match inside "checkmate".
+        XCTAssertEqual(Glossary.segments(in: "Checkmate with a passed pawn").compactMap(\.termID), ["checkmate", "passed-pawn"])
+        XCTAssertGreaterThan(Glossary.entries.count, 35)
+        XCTAssertEqual(Set(Glossary.entries.map(\.id)).count, Glossary.entries.count)
+    }
+
+    func testTutorTextLinksTerms() {
+        let p = Position(fen: "r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1")!
+        let why = Tutor.reasons(for: p.move(fromText: "Nc7+")!, in: p, speaker: .you)
+        let ids = why.flatMap { Glossary.segments(in: $0).compactMap(\.termID) }
+        XCTAssertTrue(ids.contains("fork"), "\(ids)")
+        XCTAssertTrue(ids.contains("check"), "\(ids)")
+    }
+}

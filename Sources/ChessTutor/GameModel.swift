@@ -8,7 +8,7 @@ struct PendingPromotion: Identifiable {
     let to: Int
 }
 
-/// Game state, turn flow, the computer opponent, the tutor, and difficulty progression.
+/// Game state, turn flow, the computer opponent, the tutor, opening lessons, and difficulty progression.
 @MainActor
 final class GameModel: ObservableObject {
     // Board
@@ -25,8 +25,15 @@ final class GameModel: ObservableObject {
     @Published var hintRevealed = false
     @Published private(set) var feedbackNote: TutorNote?
     @Published private(set) var computerNote: TutorNote?
+    @Published private(set) var openingNote: TutorNote?
     @Published private(set) var pieceNote: TutorNote?
     @Published private(set) var infoNote: TutorNote?
+
+    // Openings
+    /// The opening lesson being practiced, if any.
+    @Published private(set) var practice: Opening?
+    /// Name of the opening the game is in, e.g. "Italian Game".
+    @Published private(set) var openingName: String?
 
     // Flow
     @Published private(set) var isThinking = false
@@ -34,7 +41,15 @@ final class GameModel: ObservableObject {
     @Published private(set) var isOver = false
     @Published var alert: RetroAlertModel?
     @Published var pendingPromotion: PendingPromotion?
+
+    // Windows
+    @Published var activeWindow: WindowID = .tutor
     @Published var showRules = false
+    @Published var showGlossary = false
+    @Published var showOpenings = false
+    @Published var tutorZoomed = false
+    @Published private(set) var glossaryRequest: ScrollRequest?
+    @Published private(set) var highlightedTerm: String?
 
     // Settings & progress (persisted)
     @Published private(set) var level: Int
@@ -65,6 +80,8 @@ final class GameModel: ObservableObject {
     private var analysisPosition: Position?
     /// A move the player made before the tutor finished analysing; graded once analysis arrives.
     private var pendingFeedback: (move: Move, before: Position)?
+    /// Book moves that were available when the player's turn began.
+    private var bookMovesAtTurnStart: [String] = []
     /// Bumped on new game / take back so stale background work is ignored.
     private var generation = 0
 
@@ -105,6 +122,7 @@ final class GameModel: ObservableObject {
         if let infoNote { notes.append(infoNote) }
         if let feedbackNote { notes.append(feedbackNote) }
         if let computerNote { notes.append(computerNote) }
+        if let openingNote { notes.append(openingNote) }
         if let pieceNote { notes.append(pieceNote) }
         if hintRevealed, isPlayersTurn, let hintNote { notes.append(hintNote) }
         return notes
@@ -129,14 +147,68 @@ final class GameModel: ObservableObject {
         return out
     }
 
+    private static func clean(_ san: String) -> String {
+        san.replacingOccurrences(of: "+", with: "").replacingOccurrences(of: "#", with: "")
+    }
+
+    private var cleanHistory: [String] { sanHistory.map(GameModel.clean) }
+
+    /// Still following the main line of the lesson being practiced?
+    var practiceOnLine: Bool {
+        guard let p = practice else { return false }
+        let h = cleanHistory
+        return h.count <= p.moves.count && Array(p.moves.prefix(h.count)) == h
+    }
+
+    private var practiceNextMove: String? {
+        guard let p = practice, practiceOnLine, sanHistory.count < p.moves.count else { return nil }
+        return p.moves[sanHistory.count]
+    }
+
+    // MARK: Windows
+
+    func activate(_ window: WindowID) {
+        if activeWindow != window { activeWindow = window }
+    }
+
+    func openGlossary(termID: String? = nil) {
+        showGlossary = true
+        activeWindow = .glossary
+        if let termID {
+            highlightedTerm = termID
+            glossaryRequest = ScrollRequest(id: termID)
+        }
+    }
+
+    func openOpenings() {
+        showOpenings = true
+        activeWindow = .openings
+    }
+
+    func openRules() {
+        showRules = true
+        activeWindow = .rules
+    }
+
+    func close(_ window: WindowID) {
+        switch window {
+        case .glossary: showGlossary = false; highlightedTerm = nil
+        case .openings: showOpenings = false
+        case .rules: showRules = false
+        default: break
+        }
+        if activeWindow == window { activeWindow = .tutor }
+    }
+
     // MARK: Game control
 
-    func newGame(as color: PieceColor? = nil) {
+    func newGame(as color: PieceColor? = nil, practicing lesson: Opening? = nil) {
         generation += 1
         if let color {
             playerColor = color
             defaults.set(color.rawValue, forKey: Keys.playerColor)
         }
+        practice = lesson
         position = .standard
         history = []
         repetitionKeys = [position.repetitionKey]
@@ -147,30 +219,50 @@ final class GameModel: ObservableObject {
         hintNote = nil
         feedbackNote = nil
         computerNote = nil
+        openingNote = nil
+        openingName = nil
         isThinking = false
         isAnalyzing = false
         isOver = false
         pendingPromotion = nil
         pendingFeedback = nil
 
-        infoNote = TutorNote(
-            kind: .welcome, tone: .info, title: "Welcome",
-            headline: "New game! You play \(playerColor.name) against Level \(level): \(levelName).",
-            reasons: [
-                Difficulty.blurb(level),
-                "Click one of your pieces to learn how it moves \u{2014} its legal squares are marked with dots.",
-                autoHints
-                    ? "Hints appear automatically: the suggested move is outlined with marching ants, and the tutor explains the rule and the reason behind it."
-                    : "Click Hint whenever you'd like a suggestion and an explanation.",
-                "The computer gets a little stronger after each game you finish. You can always make it easier from the Level menu.",
-            ]
-        )
+        if let lesson {
+            infoNote = TutorNote(
+                kind: .opening, tone: .info, title: "Opening Lesson",
+                headline: "Lesson: the \(lesson.name). You play \(playerColor.name).",
+                reasons: [lesson.summary] + lesson.keyIdeas + [
+                    "Follow the hints: each move of the main line is outlined on the board and explained. The computer will answer with the book replies.",
+                ],
+                footer: "Main line: " + lesson.lineText
+            )
+        } else {
+            infoNote = TutorNote(
+                kind: .welcome, tone: .info, title: "Welcome",
+                headline: "New game! You play \(playerColor.name) against Level \(level): \(levelName).",
+                reasons: [
+                    Difficulty.blurb(level),
+                    "Click one of your pieces to learn how it moves \u{2014} its legal squares are marked with dots.",
+                    autoHints
+                        ? "Hints appear automatically. The suggested move has a marching-ants outline, and the tutor explains the rule and the reason behind it. In the opening, hints follow opening theory and name the opening you're playing."
+                        : "Click Hint whenever you'd like a suggestion and an explanation.",
+                    "Underlined words are chess terms: click one to look it up in the Glossary.",
+                    "New to openings? Choose a lesson from the Lessons menu to practice one move by move.",
+                    "The computer gets a little stronger after each game you finish. You can always make it easier from the Level menu.",
+                ]
+            )
+        }
 
         if position.sideToMove == playerColor {
             startPlayerTurn()
         } else {
             startComputerTurn()
         }
+    }
+
+    func startLesson(_ lesson: Opening) {
+        close(.openings)
+        newGame(as: lesson.side, practicing: lesson)
     }
 
     func setLevel(_ newLevel: Int, announce: Bool = true) {
@@ -202,7 +294,7 @@ final class GameModel: ObservableObject {
     func showAbout() {
         alert = RetroAlertModel(
             icon: Icons.knight, title: "About Chess Tutor",
-            message: "A friendly chess teacher for the classic desktop.\n\nGames completed: \(gamesCompleted)  (won \(wins), lost \(losses), drawn \(draws))\nCurrent level: \(level) \u{2014} \(levelName)",
+            message: "A friendly chess teacher for the classic desktop.\n\nGames completed: \(gamesCompleted)  (won \(wins), lost \(losses), drawn \(draws))\nCurrent level: \(level) \u{2014} \(levelName)\n\nChicago-style type: ChicagoFLF by Robin Casady (public domain).",
             buttons: [RetroAlertButton(label: "OK", isDefault: true)]
         )
     }
@@ -210,6 +302,7 @@ final class GameModel: ObservableObject {
     // MARK: Player input
 
     func tap(_ sq: Int) {
+        activate(.board)
         guard isPlayersTurn, pendingPromotion == nil else { return }
         if let from = selected, let move = targets[sq] {
             if move.promotion != nil {
@@ -262,6 +355,8 @@ final class GameModel: ObservableObject {
         clearSelection()
         feedbackNote = nil
         computerNote = nil
+        openingNote = nil
+        openingName = OpeningBook.name(for: sanHistory)?.name
         infoNote = TutorNote(kind: .welcome, tone: .info, title: "Take Back",
                              headline: "Move taken back \u{2014} try again!",
                              reasons: ["Taking moves back is a great way to learn. Look at what went wrong, then see what the tutor suggests."])
@@ -272,22 +367,55 @@ final class GameModel: ObservableObject {
 
     private func playerMove(_ m: Move) {
         let before = position
+        let historyBefore = cleanHistory
+        let san = GameModel.clean(before.san(m))
         infoNote = nil
         computerNote = nil
+        openingNote = nil
         pieceNote = nil
         hintNote = nil
         hintMove = nil
-        if let analysis, analysisPosition == before {
-            feedbackNote = Tutor.feedback(for: m, in: before, analysis: analysis)
+
+        var lessonEnded: String?
+        if let lesson = practice, practiceOnLine, historyBefore.count < lesson.moves.count {
+            let expected = lesson.moves[historyBefore.count]
+            let why = OpeningBook.why(after: historyBefore, next: expected) ?? ""
+            if san == expected {
+                feedbackNote = TutorNote(kind: .feedback, tone: .good, title: "Your Move",
+                                         headline: "Book move! \(before.san(m)) is the main line of the \(lesson.name).",
+                                         reasons: [why])
+            } else {
+                feedbackNote = gradedFeedback(m, before: before)
+                feedbackNote?.warnings.insert("You left the \(lesson.name) main line. The book move was \(expected): \(Tutor.lowercasedFirst(why))", at: 0)
+                lessonEnded = lesson.name
+                practice = nil
+            }
+        } else if bookMovesAtTurnStart.contains(san), let why = OpeningBook.why(after: historyBefore, next: san) {
+            feedbackNote = TutorNote(kind: .feedback, tone: .good, title: "Your Move",
+                                     headline: "Book move: \(before.san(m)). That's standard opening theory.",
+                                     reasons: [why])
         } else {
-            // The tutor hasn't finished thinking; grade the move when it has.
-            pendingFeedback = (m, before)
-            feedbackNote = TutorNote(kind: .feedback, tone: .info, title: "Your Move",
-                                     headline: "You played \(before.san(m)). The tutor is checking it\u{2026}")
+            feedbackNote = gradedFeedback(m, before: before)
         }
+
         apply(m)
+        if let name = lessonEnded {
+            infoNote = TutorNote(kind: .opening, tone: .caution, title: "Lesson Ended",
+                                 headline: "You've left the \(name). Keep playing on your own!",
+                                 reasons: ["You can restart the lesson any time from the Lessons menu, or press Take Back to return to the main line."])
+        }
         if checkGameOver() { return }
         startComputerTurn()
+    }
+
+    /// Engine-graded feedback, or a placeholder that is filled in when the analysis arrives.
+    private func gradedFeedback(_ m: Move, before: Position) -> TutorNote {
+        if let analysis, analysisPosition == before {
+            return Tutor.feedback(for: m, in: before, analysis: analysis)
+        }
+        pendingFeedback = (m, before)
+        return TutorNote(kind: .feedback, tone: .info, title: "Your Move",
+                         headline: "You played \(before.san(m)). The tutor is checking it\u{2026}")
     }
 
     private func apply(_ m: Move) {
@@ -297,6 +425,23 @@ final class GameModel: ObservableObject {
         repetitionKeys.append(position.repetitionKey)
         lastMove = m
         clearSelection()
+        updateOpening()
+    }
+
+    /// Names the opening when the game reaches one, and wraps up a finished lesson.
+    private func updateOpening() {
+        if let o = OpeningBook.newlyNamed(cleanHistory) {
+            openingName = o.name
+            openingNote = Tutor.openingIntro(o, playerColor: playerColor)
+        } else if sanHistory.count <= 24, let o = OpeningBook.name(for: cleanHistory) {
+            openingName = o.name
+        }
+        if let lesson = practice, practiceOnLine, sanHistory.count >= lesson.moves.count {
+            practice = nil
+            infoNote = TutorNote(kind: .opening, tone: .good, title: "Lesson Complete",
+                                 headline: "Well done! You played the whole main line of the \(lesson.name).",
+                                 reasons: ["Remember the key ideas:"] + lesson.keyIdeas + ["Now the middlegame begins \u{2014} play on against the computer, or pick another lesson."])
+        }
     }
 
     private func popPly() {
@@ -317,20 +462,35 @@ final class GameModel: ObservableObject {
         isThinking = true
         let gen = generation
         let pos = position
+        let historyBefore = cleanHistory
         let settings = Difficulty.settings(level)
+
+        // In the opening the computer plays from the book (always, during a lesson).
+        var bookSan: String? = practiceNextMove
+        if bookSan == nil, practice == nil, historyBefore.count < 20 {
+            bookSan = OpeningBook.continuations(after: historyBefore).randomElement()
+        }
+
         Task.detached(priority: .userInitiated) { [weak self] in
             let start = Date()
-            let (move, _) = Engine().chooseMove(pos, settings: settings)
+            var move: Move?
+            var fromBook = false
+            if let san = bookSan, let m = pos.move(fromText: san) {
+                move = m
+                fromBook = true
+            } else {
+                move = Engine().chooseMove(pos, settings: settings).move
+            }
             // A short pause so the move doesn't appear instantly.
             let elapsed = Date().timeIntervalSince(start)
             if elapsed < 0.7 {
                 try? await Task.sleep(nanoseconds: UInt64((0.7 - elapsed) * 1_000_000_000))
             }
-            await self?.computerFinished(move, gen: gen)
+            await self?.computerFinished(move, fromBook: fromBook, historyBefore: historyBefore, gen: gen)
         }
     }
 
-    private func computerFinished(_ move: Move?, gen: Int) {
+    private func computerFinished(_ move: Move?, fromBook: Bool, historyBefore: [String], gen: Int) {
         guard gen == generation else { return }
         isThinking = false
         guard let move else {
@@ -338,8 +498,14 @@ final class GameModel: ObservableObject {
             return
         }
         let before = position
+        let san = GameModel.clean(before.san(move))
+        var note = Tutor.computerMove(move, in: before)
+        if fromBook, let why = OpeningBook.why(after: historyBefore, next: san) {
+            note.title = "Computer's Move \u{00B7} Book"
+            note.reasons.insert(why, at: 0)
+        }
         apply(move)
-        computerNote = Tutor.computerMove(move, in: before)
+        computerNote = note
         if checkGameOver() { return }
         startPlayerTurn()
     }
@@ -349,28 +515,51 @@ final class GameModel: ObservableObject {
         analysisPosition = nil
         hintMove = nil
         hintNote = nil
-        hintRevealed = autoHints
+        hintRevealed = autoHints || practice != nil
         isAnalyzing = true
         let gen = generation
         let pos = position
+        let historyNow = cleanHistory
+        let lessonMove = practiceNextMove
+        let book = OpeningBook.continuations(after: historyNow)
+        bookMovesAtTurnStart = book
+        let preferred = lessonMove ?? book.first
+        let practicing = lessonMove != nil
+
         Task.detached(priority: .userInitiated) { [weak self] in
             let a = Engine().analyze(pos, settings: .tutor)
-            let note = a.bestMove.map { Tutor.hint(for: $0, in: pos, analysis: a) }
-            await self?.analysisFinished(a, note: note, for: pos, gen: gen)
+            var hint = a.bestMove
+            var note: TutorNote?
+            // Prefer the book move when it's sound (and always during a lesson).
+            if let san = preferred, let m = pos.move(fromText: san),
+               let why = OpeningBook.why(after: historyNow, next: san) {
+                let score = a.moveScores[m] ?? Int.min
+                if practicing || score >= a.score - 100 {
+                    hint = m
+                    let name = OpeningBook.name(for: historyNow + [san])?.name
+                    note = Tutor.openingHint(for: m, in: pos, analysis: a, why: why, openingName: name, practicing: practicing)
+                }
+            }
+            if note == nil, let best = a.bestMove {
+                note = Tutor.hint(for: best, in: pos, analysis: a)
+            }
+            await self?.analysisFinished(a, hint: hint, note: note, for: pos, gen: gen)
         }
     }
 
-    private func analysisFinished(_ a: Analysis, note: TutorNote?, for pos: Position, gen: Int) {
+    private func analysisFinished(_ a: Analysis, hint: Move?, note: TutorNote?, for pos: Position, gen: Int) {
         guard gen == generation else { return }
         isAnalyzing = false
         if pos == position {
             analysis = a
             analysisPosition = pos
-            hintMove = a.bestMove
+            hintMove = hint
             hintNote = note
         } else if let pending = pendingFeedback, pending.before == pos {
             pendingFeedback = nil
-            feedbackNote = Tutor.feedback(for: pending.move, in: pos, analysis: a)
+            var graded = Tutor.feedback(for: pending.move, in: pos, analysis: a)
+            if let existing = feedbackNote { graded.warnings = existing.warnings + graded.warnings }
+            feedbackNote = graded
         }
     }
 
@@ -401,6 +590,7 @@ final class GameModel: ObservableObject {
         isOver = true
         isThinking = false
         isAnalyzing = false
+        practice = nil
         hintNote = nil
         hintMove = nil
         clearSelection()
@@ -420,7 +610,7 @@ final class GameModel: ObservableObject {
             defaults.set(losses, forKey: Keys.losses)
             title = how == "resignation" ? "You resigned." : "Checkmate \u{2014} the computer wins."
             message = "Every loss teaches something. Use Take Back to return to the critical moment and see what the tutor suggests."
-            icon = Icons.knight
+            icon = Icons.note
         case .draw(let why):
             draws += 1
             defaults.set(draws, forKey: Keys.draws)
@@ -435,7 +625,7 @@ final class GameModel: ObservableObject {
             default:
                 message = "Neither side has enough pieces left to deliver checkmate."
             }
-            icon = Icons.knight
+            icon = Icons.note
         }
 
         // Ramp up difficulty after every completed game (the player can opt to stay).
