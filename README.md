@@ -11,6 +11,10 @@ The interface recreates the **System 7** Macintosh desktop:
 - Windows you can drag; a dotted outline follows the mouse.
 - System 7 scroll bars (arrow boxes, gray track, white thumb) and grow boxes.
 - Double-bordered modal dialogs, 1-bit pixel-art pieces and icons, a dithered gray desktop, and marching ants.
+- Pieces slide from square to square. Knights hop, and when you castle the rook hops over the king.
+- Original 8-bit sound effects and a victory tune, made in the style of an early-90s Mac.
+
+Current version: **1.1.0**. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Running it
 
@@ -53,6 +57,30 @@ meet different openings). The status bar always shows which opening you're in.
 Turn **Show hints automatically** off to get hints only when you press **Hint**.
 **Take Back** undoes your last move so you can try the tutor's idea.
 
+**Reviewing earlier moves.** Click any move in the **Moves** window. The board shows the
+position that move was played in: dotted boxes mark the move played, and marching ants mark the
+tutor's suggestion. The Tutor window shows what the tutor suggested and why, and what it said
+about the move. For your moves that's the grade; for the computer's moves it's why the computer
+played it. The tutor prepares a suggestion every turn, even when hints are hidden, so you can
+always look back at it. Use ◀ ▶ to step through the game, and **Back to Game** (or click the
+move again) to carry on. If the computer moves while you're reviewing, its move waits until you
+come back.
+
+## Sound
+
+Every sound is original and synthesized in code (`SoundSynth.swift`) in the spirit of an early
+Macintosh: mono, 22,254 Hz, 8-bit square, triangle and noise waves. No sound files are bundled.
+- A wooden "tock" for each move, a crunch for captures, a double tock for castling, a two-tone
+  beep for check, and a little fanfare when a pawn promotes.
+- A low "bonk" when the tutor flags one of your moves as a mistake or blunder.
+- A jaunty tune when you checkmate the computer, a "wah-wah-wah" when you lose, and a chime for a draw.
+
+Turn sound off with **Game > Sound** (⌘S). The setting is saved. On iPhone and iPad the sounds
+follow the silent switch.
+
+On Linux, `swift run ChessTutor --render-sounds <folder>` writes every sound to a WAV file so you
+can hear them without a Mac.
+
 ## Difficulty
 
 There are 10 levels, from *Beginner* (looks one move ahead and makes careless moves) to
@@ -74,6 +102,7 @@ Sources/ChessCore/        pure Swift, no UI. Unit-tested on macOS and Linux.
   Tutor.swift             rule text, move explanations, feedback, opening hints, rule book
   Openings.swift          opening book: named lines, lessons, and a "why" for every book move
   Glossary.swift          chess terms and the term-linking used in the tutor's text
+  PieceTracker.swift      gives pieces stable identities so the board can animate them
 Sources/ChessTutor/       SwiftUI app
   Retro.swift             fonts (registers ChicagoFLF), dither patterns, icons, buttons,
                           checkbox, glossary-linked text, modal dialogs, marching ants
@@ -81,14 +110,16 @@ Sources/ChessTutor/       SwiftUI app
   RetroScrollView.swift   System 7 scroll bars
   RetroMenus.swift        menu bar and pull-down menus
   PixelPieces.swift       16x16 1-bit chess piece sprites
-  BoardView.swift         the board, highlights, status bar
-  TutorPanel.swift        the tutor dialog box and move list
+  BoardView.swift         the board, sliding/hopping pieces, highlights, status bar
+  TutorPanel.swift        the tutor dialog box, move review, and the clickable move list
+  SoundSynth.swift        the 8-bit synthesizer and every sound's notes
+  SoundEngine.swift       plays the sounds (AVAudioEngine)
   ReferenceWindows.swift  Glossary, Opening Lessons and Chess Rules windows
   ContentView.swift       desktop, menus, window layout, promotion dialog
   GameModel.swift         turn flow, AI, analysis, lessons, difficulty ramp
   ChessTutorApp.swift     app entry and macOS keyboard commands
   Resources/ChicagoFLF.ttf
-Tests/ChessCoreTests/     perft move generation, tactics, tutor text, openings, glossary
+Tests/ChessCoreTests/     perft move generation, tactics, tutor text, openings, glossary, piece tracking
 ```
 
 ## Font

@@ -199,3 +199,87 @@ final class OpeningAndGlossaryTests: XCTestCase {
         XCTAssertTrue(ids.contains("check"), "\(ids)")
     }
 }
+
+final class PieceTrackerTests: XCTestCase {
+    private func play(_ moves: [String], from fen: String = Position.startFEN) -> (PieceTracker, Position) {
+        var pos = Position(fen: fen)!
+        var t = PieceTracker(position: pos)
+        for san in moves {
+            let m = pos.move(fromText: san)!
+            t.apply(m, in: pos)
+            pos = pos.making(m)
+            XCTAssertEqual(t.board, pos.board, "after \(san)")
+        }
+        return (t, pos)
+    }
+
+    func testNormalMoveKeepsIdentity() {
+        let start = PieceTracker(position: .standard)
+        let e2 = start.piece(on: Square.parse("e2")!)!
+        let (t, _) = play(["e4"])
+        let moved = t.piece(on: Square.parse("e4")!)!
+        XCTAssertEqual(moved.id, e2.id)
+        XCTAssertEqual(moved.travel, .slide)
+        XCTAssertEqual(t.pieces.count, 32)
+    }
+
+    func testKnightJumpsAndOthersReset() {
+        let (t, _) = play(["Nf3", "e5"])
+        XCTAssertNil(t.piece(on: Square.parse("f3")!)!.travel, "only the last mover keeps a travel style")
+        let (t2, _) = play(["Nf3"])
+        XCTAssertEqual(t2.piece(on: Square.parse("f3")!)!.travel, .jump)
+    }
+
+    func testCaptureMarksVictimUntilRemoved() {
+        var (t, pos) = play(["e4", "d5"])
+        let d5 = Square.parse("d5")!
+        let victim = t.piece(on: d5)!
+        let m = pos.move(fromText: "exd5")!
+        XCTAssertEqual(t.apply(m, in: pos), d5)
+        pos = pos.making(m)
+        XCTAssertTrue(t.pieces.contains { $0.id == victim.id && $0.isCaptured })
+        XCTAssertEqual(t.board, pos.board)
+        t.removeCaptured()
+        XCTAssertEqual(t.pieces.count, 31)
+        XCTAssertFalse(t.pieces.contains { $0.id == victim.id })
+    }
+
+    func testEnPassant() {
+        var (t, pos) = play(["e4", "a6", "e5", "d5"])
+        let m = pos.move(fromText: "exd6")!
+        XCTAssertEqual(t.apply(m, in: pos), Square.parse("d5"))
+        pos = pos.making(m)
+        t.removeCaptured()
+        XCTAssertEqual(t.board, pos.board)
+        XCTAssertEqual(t.pieces.count, 31)
+    }
+
+    func testCastlingRookKeepsIdentityAndJumps() {
+        let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
+        let rook = PieceTracker(position: Position(fen: fen)!).piece(on: 7)!
+        let (t, _) = play(["O-O"], from: fen)
+        XCTAssertEqual(t.piece(on: 5)!.id, rook.id)
+        XCTAssertEqual(t.piece(on: 5)!.travel, .jump)
+        XCTAssertEqual(t.piece(on: 6)!.travel, .slide)
+        let (t2, _) = play(["O-O", "O-O-O"], from: fen)
+        XCTAssertEqual(t2.piece(on: 59)!.piece.kind, .rook)
+        XCTAssertEqual(t2.piece(on: 59)!.travel, .jump)
+        XCTAssertNil(t2.piece(on: 5)!.travel)
+    }
+
+    func testPromotionKeepsIdentity() {
+        let fen = "8/P6k/8/8/8/8/8/K7 w - - 0 1"
+        let pawn = PieceTracker(position: Position(fen: fen)!).piece(on: Square.parse("a7")!)!
+        let (t, _) = play(["a8=Q"], from: fen)
+        let q = t.piece(on: Square.parse("a8")!)!
+        XCTAssertEqual(q.id, pawn.id)
+        XCTAssertEqual(q.piece, Piece(.queen, .white))
+    }
+
+    func testResetNeverReusesIdentities() {
+        var t = PieceTracker(position: .standard)
+        let first = Set(t.pieces.map(\.id))
+        t.reset(to: .standard)
+        XCTAssertTrue(first.isDisjoint(with: Set(t.pieces.map(\.id))))
+    }
+}

@@ -164,6 +164,8 @@ struct ContentView: View {
                 .separator,
                 RetroMenuItem(title: "Take Back Move", shortcut: "\u{2318}Z", isEnabled: game.canUndo) { game.undo() },
                 RetroMenuItem(title: "Resign\u{2026}", isEnabled: !game.isOver) { game.confirmResign() },
+                .separator,
+                RetroMenuItem(title: "Sound", shortcut: "\u{2318}S", isChecked: game.soundOn) { game.toggleSound() },
             ]),
             RetroMenu(id: "level", title: "Level", items: levelItems + [
                     .separator,

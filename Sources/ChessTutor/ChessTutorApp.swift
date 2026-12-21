@@ -52,6 +52,10 @@ struct GameCommands: Commands {
             Button("New Game") { game.newGame() }
                 .keyboardShortcut("n")
         }
+        CommandGroup(replacing: .saveItem) {
+            Toggle("Sound", isOn: $game.soundOn)
+                .keyboardShortcut("s")
+        }
         CommandGroup(replacing: .undoRedo) {
             Button("Take Back Move") { game.undo() }
                 .keyboardShortcut("z")

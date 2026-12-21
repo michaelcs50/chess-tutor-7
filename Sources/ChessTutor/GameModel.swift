@@ -8,6 +8,37 @@ struct PendingPromotion: Identifiable {
     let to: Int
 }
 
+/// What the tutor said around one move of the game, kept so any move can be reviewed later.
+struct MoveRecord: Identifiable {
+    /// Index into the game's moves (0 = White's first move).
+    let ply: Int
+    var id: Int { ply }
+    let san: String
+    let mover: PieceColor
+    /// The position the move was played in.
+    let before: Position
+    let move: Move
+    let byPlayer: Bool
+    /// The tutor's suggestion for this turn (player moves), shown or not at the time.
+    var suggestion: TutorNote?
+    var suggestedMove: Move?
+    /// Feedback on the player's move, or the explanation of the computer's move.
+    var response: TutorNote?
+    /// The opening named by this move, if any.
+    var opening: TutorNote?
+    /// Lesson news (lesson completed / left the main line).
+    var info: TutorNote?
+
+    var moveNumber: Int { ply / 2 + 1 }
+    var label: String { "\(moveNumber)\(mover == .white ? "." : "...") \(san)" }
+}
+
+/// A brief "zoom rects" flash where a captured piece was taken off the board.
+struct CaptureFlash: Identifiable, Equatable {
+    let id = UUID()
+    let square: Int
+}
+
 /// Game state, turn flow, the computer opponent, the tutor, opening lessons, and difficulty progression.
 @MainActor
 final class GameModel: ObservableObject {
@@ -18,6 +49,9 @@ final class GameModel: ObservableObject {
     /// Destination square -> move, for the selected piece.
     @Published private(set) var targets: [Int: Move] = [:]
     @Published private(set) var lastMove: Move?
+    /// Pieces with stable identities, so the board can slide and hop them.
+    @Published private(set) var boardPieces: [TrackedPiece] = []
+    @Published private(set) var captureFlash: CaptureFlash?
 
     // Tutor
     @Published private(set) var hintMove: Move?
@@ -51,6 +85,12 @@ final class GameModel: ObservableObject {
     @Published private(set) var glossaryRequest: ScrollRequest?
     @Published private(set) var highlightedTerm: String?
 
+    // Move review
+    /// The tutor's notes for every move played so far, parallel to `sanHistory`.
+    @Published private(set) var records: [MoveRecord] = []
+    /// The move being reviewed (clicked in the Moves window), if any.
+    @Published private(set) var reviewPly: Int?
+
     // Settings & progress (persisted)
     @Published private(set) var level: Int
     @Published private(set) var playerColor: PieceColor
@@ -63,6 +103,13 @@ final class GameModel: ObservableObject {
     @Published private(set) var wins: Int
     @Published private(set) var losses: Int
     @Published private(set) var draws: Int
+    @Published var soundOn: Bool {
+        didSet { sound.isEnabled = soundOn }
+    }
+
+    /// Animation timing for piece moves (seconds).
+    static let slideDuration = 0.25
+    static let jumpDuration = 0.32
 
     private enum Keys {
         static let level = "level", autoHints = "autoHints", playerColor = "playerColor"
@@ -74,6 +121,12 @@ final class GameModel: ObservableObject {
     }
 
     private let defaults = UserDefaults.standard
+    private let sound: SoundEngine
+    private var tracker = PieceTracker(position: .standard)
+    /// Bumped whenever the board is reset, so delayed animation steps are dropped.
+    private var boardToken = 0
+    /// A computer move that arrived while the player was reviewing; played when review ends.
+    private var deferredComputerMove: (() -> Void)?
     private var history: [Position] = []
     private var repetitionKeys: [String] = []
     private var analysis: Analysis?
@@ -93,6 +146,9 @@ final class GameModel: ObservableObject {
         wins = d.integer(forKey: Keys.wins)
         losses = d.integer(forKey: Keys.losses)
         draws = d.integer(forKey: Keys.draws)
+        let engine = SoundEngine()
+        sound = engine
+        soundOn = engine.isEnabled
         newGame()
     }
 
@@ -102,14 +158,33 @@ final class GameModel: ObservableObject {
     var levelName: String { Difficulty.name(level) }
     var isPlayersTurn: Bool { !isOver && !isThinking && position.sideToMove == playerColor }
     var canUndo: Bool { history.count >= (playerColor == .white ? 1 : 2) }
-    var canHint: Bool { isPlayersTurn && !(hintRevealed && hintNote != nil) }
+    var canHint: Bool { isPlayersTurn && !isReviewing && !(hintRevealed && hintNote != nil) }
     var showsHintOnBoard: Bool { hintRevealed && isPlayersTurn }
 
     var checkedKingSquare: Int? {
-        position.inCheck ? position.kingSquare(position.sideToMove) : nil
+        let p = boardPosition
+        return p.inCheck ? p.kingSquare(p.sideToMove) : nil
+    }
+
+    // What the board shows: the live game, or the position of the move being reviewed.
+    var reviewRecord: MoveRecord? {
+        guard let reviewPly, records.indices.contains(reviewPly) else { return nil }
+        return records[reviewPly]
+    }
+    var isReviewing: Bool { reviewRecord != nil }
+    var boardPosition: Position { reviewRecord?.before ?? position }
+    var displayedLastMove: Move? { reviewRecord.map(\.move) ?? lastMove }
+    var displayedHintMove: Move? {
+        if let r = reviewRecord { return r.suggestedMove }
+        return showsHintOnBoard ? hintMove : nil
+    }
+    var displayedPieces: [TrackedPiece] {
+        if let r = reviewRecord { return PieceTracker(position: r.before).pieces }
+        return boardPieces
     }
 
     var statusText: String {
+        if let r = reviewRecord { return "Reviewing \(r.label) \u{2014} click Back to Game to continue." }
         if isOver { return "Game over \u{2014} choose New Game to play again." }
         if isThinking { return "The computer is thinking\u{2026}" }
         if position.inCheck { return "Check! Your king is under attack." }
@@ -200,6 +275,33 @@ final class GameModel: ObservableObject {
         if activeWindow == window { activeWindow = .tutor }
     }
 
+    // MARK: Move review
+
+    /// Shows a past move: the position it was played in, the tutor's suggestion and its reasons,
+    /// and what the tutor said about the move.
+    func review(ply: Int) {
+        guard records.indices.contains(ply) else { return }
+        clearSelection()
+        reviewPly = ply
+        activate(.tutor)
+    }
+
+    func stepReview(by delta: Int) {
+        guard let p = reviewPly else { return }
+        review(ply: min(max(0, p + delta), records.count - 1))
+    }
+
+    func endReview() {
+        guard reviewPly != nil else { return }
+        reviewPly = nil
+        if let pending = deferredComputerMove {
+            deferredComputerMove = nil
+            pending()
+        }
+    }
+
+    func toggleSound() { soundOn.toggle() }
+
     // MARK: Game control
 
     func newGame(as color: PieceColor? = nil, practicing lesson: Opening? = nil) {
@@ -213,8 +315,12 @@ final class GameModel: ObservableObject {
         history = []
         repetitionKeys = [position.repetitionKey]
         sanHistory = []
+        records = []
+        reviewPly = nil
+        deferredComputerMove = nil
         clearSelection()
         lastMove = nil
+        resetBoard()
         hintMove = nil
         hintNote = nil
         feedbackNote = nil
@@ -303,7 +409,7 @@ final class GameModel: ObservableObject {
 
     func tap(_ sq: Int) {
         activate(.board)
-        guard isPlayersTurn, pendingPromotion == nil else { return }
+        guard isPlayersTurn, pendingPromotion == nil, !isReviewing else { return }
         if let from = selected, let move = targets[sq] {
             if move.promotion != nil {
                 pendingPromotion = PendingPromotion(from: from, to: sq)
@@ -349,10 +455,13 @@ final class GameModel: ObservableObject {
         isAnalyzing = false
         isOver = false
         pendingFeedback = nil
+        reviewPly = nil
+        deferredComputerMove = nil
         repeat {
             popPly()
         } while !history.isEmpty && position.sideToMove != playerColor
         clearSelection()
+        resetBoard()
         feedbackNote = nil
         computerNote = nil
         openingNote = nil
@@ -369,6 +478,8 @@ final class GameModel: ObservableObject {
         let before = position
         let historyBefore = cleanHistory
         let san = GameModel.clean(before.san(m))
+        let suggestion = hintNote
+        let suggestedMove = hintMove
         infoNote = nil
         computerNote = nil
         openingNote = nil
@@ -398,12 +509,15 @@ final class GameModel: ObservableObject {
             feedbackNote = gradedFeedback(m, before: before)
         }
 
-        apply(m)
+        apply(m, byPlayer: true, suggestion: suggestion, suggestedMove: suggestedMove)
         if let name = lessonEnded {
             infoNote = TutorNote(kind: .opening, tone: .caution, title: "Lesson Ended",
                                  headline: "You've left the \(name). Keep playing on your own!",
                                  reasons: ["You can restart the lesson any time from the Lessons menu, or press Take Back to return to the main line."])
+            records[records.count - 1].info = infoNote
         }
+        records[records.count - 1].response = feedbackNote
+        if feedbackNote?.tone == .bad { sound.play(.warning, after: 0.45) }
         if checkGameOver() { return }
         startComputerTurn()
     }
@@ -418,21 +532,81 @@ final class GameModel: ObservableObject {
                          headline: "You played \(before.san(m)). The tutor is checking it\u{2026}")
     }
 
-    private func apply(_ m: Move) {
-        sanHistory.append(position.san(m))
-        history.append(position)
-        position = position.making(m)
+    private func apply(_ m: Move, byPlayer: Bool, suggestion: TutorNote? = nil, suggestedMove: Move? = nil) {
+        let before = position
+        let san = before.san(m)
+        endReviewForMove()
+        sanHistory.append(san)
+        history.append(before)
+        position = before.making(m)
         repetitionKeys.append(position.repetitionKey)
         lastMove = m
         clearSelection()
-        updateOpening()
+        var record = MoveRecord(ply: records.count, san: san, mover: before.sideToMove, before: before, move: m,
+                                byPlayer: byPlayer, suggestion: suggestion, suggestedMove: suggestedMove)
+        let news = updateOpening()
+        record.opening = news.opening
+        record.info = news.info
+        records.append(record)
+        animate(m, in: before)
+    }
+
+    /// Slides (or hops) the moved pieces, then clears away a captured piece, with a sound as it lands.
+    private func animate(_ m: Move, in before: Position) {
+        let castle = before.isCastle(m)
+        let jump = castle || PieceTracker.travel(for: m, in: before) == .jump
+        let duration = jump ? GameModel.jumpDuration : GameModel.slideDuration
+        let capturedSquare = tracker.apply(m, in: before)
+        withAnimation(.easeInOut(duration: duration)) {
+            boardPieces = tracker.pieces
+        }
+
+        let cue: SoundCue
+        if position.inCheck { cue = .check }
+        else if m.promotion != nil { cue = .promotion }
+        else if castle { cue = .castle }
+        else if capturedSquare != nil { cue = .capture }
+        else { cue = .move }
+        sound.play(cue, after: duration * 0.9)
+
+        guard let sq = capturedSquare else { return }
+        let token = boardToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self, self.boardToken == token else { return }
+            self.tracker.removeCaptured()
+            self.boardPieces = self.tracker.pieces
+            let flash = CaptureFlash(square: sq)
+            self.captureFlash = flash
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                if self?.captureFlash == flash { self?.captureFlash = nil }
+            }
+        }
+    }
+
+    /// Puts the pieces straight onto their squares (new game, take back): no animation, no sound.
+    private func resetBoard() {
+        boardToken += 1
+        sound.stopAll()
+        tracker.reset(to: position)
+        captureFlash = nil
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { boardPieces = tracker.pieces }
+    }
+
+    private func endReviewForMove() {
+        reviewPly = nil
+        deferredComputerMove = nil
     }
 
     /// Names the opening when the game reaches one, and wraps up a finished lesson.
-    private func updateOpening() {
+    @discardableResult
+    private func updateOpening() -> (opening: TutorNote?, info: TutorNote?) {
+        var news: (opening: TutorNote?, info: TutorNote?) = (nil, nil)
         if let o = OpeningBook.newlyNamed(cleanHistory) {
             openingName = o.name
             openingNote = Tutor.openingIntro(o, playerColor: playerColor)
+            news.opening = openingNote
         } else if sanHistory.count <= 24, let o = OpeningBook.name(for: cleanHistory) {
             openingName = o.name
         }
@@ -441,7 +615,9 @@ final class GameModel: ObservableObject {
             infoNote = TutorNote(kind: .opening, tone: .good, title: "Lesson Complete",
                                  headline: "Well done! You played the whole main line of the \(lesson.name).",
                                  reasons: ["Remember the key ideas:"] + lesson.keyIdeas + ["Now the middlegame begins \u{2014} play on against the computer, or pick another lesson."])
+            news.info = infoNote
         }
+        return news
     }
 
     private func popPly() {
@@ -449,6 +625,7 @@ final class GameModel: ObservableObject {
         position = previous
         repetitionKeys.removeLast()
         sanHistory.removeLast()
+        if records.count > sanHistory.count { records.removeLast() }
         lastMove = nil
     }
 
@@ -492,6 +669,13 @@ final class GameModel: ObservableObject {
 
     private func computerFinished(_ move: Move?, fromBook: Bool, historyBefore: [String], gen: Int) {
         guard gen == generation else { return }
+        // Don't move pieces under a player who is reviewing an earlier move; play it when they return.
+        if isReviewing {
+            deferredComputerMove = { [weak self] in
+                self?.computerFinished(move, fromBook: fromBook, historyBefore: historyBefore, gen: gen)
+            }
+            return
+        }
         isThinking = false
         guard let move else {
             _ = checkGameOver()
@@ -504,8 +688,9 @@ final class GameModel: ObservableObject {
             note.title = "Computer's Move \u{00B7} Book"
             note.reasons.insert(why, at: 0)
         }
-        apply(move)
+        apply(move, byPlayer: false)
         computerNote = note
+        records[records.count - 1].response = note
         if checkGameOver() { return }
         startPlayerTurn()
     }
@@ -560,6 +745,15 @@ final class GameModel: ObservableObject {
             var graded = Tutor.feedback(for: pending.move, in: pos, analysis: a)
             if let existing = feedbackNote { graded.warnings = existing.warnings + graded.warnings }
             feedbackNote = graded
+            if graded.tone == .bad { sound.play(.warning) }
+            // The move was made before the tutor finished; file its hint and grade with the move.
+            if let i = records.lastIndex(where: { $0.byPlayer && $0.before == pos }) {
+                if records[i].suggestion == nil {
+                    records[i].suggestion = note
+                    records[i].suggestedMove = hint
+                }
+                records[i].response = graded
+            }
         }
     }
 
@@ -598,6 +792,11 @@ final class GameModel: ObservableObject {
         let title: String
         let message: String
         let icon: [String]
+        switch outcome {
+        case .win: sound.play(.win, after: 0.35)
+        case .loss: sound.play(.lose, after: 0.35)
+        case .draw: sound.play(.draw, after: 0.35)
+        }
         switch outcome {
         case .win(let how):
             wins += 1
